@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Http\Requests\Auth\ForgotPasswordRequest;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Requests\Auth\RegisterRequest;
@@ -12,6 +13,7 @@ use App\Models\PasswordResetCode;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
@@ -117,6 +119,38 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Verification code is valid. You may now reset your password.',
+        ]);
+    }
+
+    public function resetPasswordService(string $email, string $code, string $newPassword): void
+    {
+        $this->verifyPasswordResetOtp($email, $code);
+
+        DB::transaction(function () use ($email, $newPassword) {
+            $user = User::where('email', $email)->firstOrFail();
+
+            $user->update([
+                'password' => Hash::make($newPassword),
+            ]);
+
+            $user->tokens()->delete();
+
+            PasswordResetCode::where('email', $email)->delete();
+        });
+    }
+
+    public function resetPassword(ResetPasswordRequest $request): JsonResponse
+    {
+        $validated = $request->validated();
+
+        $this->resetPasswordService(
+            $validated['email'],
+            $validated['code'],
+            $validated['password']
+        );
+
+        return response()->json([
+            'message' => 'Password has been reset successfully. Please log in with your new password.',
         ]);
     }
 

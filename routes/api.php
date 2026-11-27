@@ -21,6 +21,8 @@ Route::prefix('v1')->group(function () {
         ->middleware('throttle:5,1');
     Route::post('/auth/verify-reset-code', [AuthController::class, 'verifyResetCode'])
         ->middleware('throttle:5,1');
+    Route::put('/auth/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware('throttle:5,1');
 
     // Public product routes
     Route::get('/products', [ProductController::class, 'index']);
