@@ -17,6 +17,10 @@ Route::prefix('v1')->group(function () {
     // Public auth routes
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:5,1');
+    Route::post('/auth/verify-reset-code', [AuthController::class, 'verifyResetCode'])
+        ->middleware('throttle:5,1');
 
     // Public product routes
     Route::get('/products', [ProductController::class, 'index']);
