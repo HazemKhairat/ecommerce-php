@@ -6,15 +6,18 @@ use App\Events\OrderPlaced;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Checkout\CheckoutRequest;
 use App\Models\Address;
+use App\Models\Cart;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\ProductVariant;
 use Exception;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
-
+use Stripe\Checkout\Session;
+use Stripe\Stripe;
 
 class CheckoutController extends Controller
 {
@@ -117,5 +120,70 @@ class CheckoutController extends Controller
                 'message' => 'Checkout failed: ' . $e->getMessage(),
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
+    }
+
+    public function stripe(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $cart = Cart::with(['items.product', 'items.variant'])
+            ->where('user_id', $user->id)
+            ->first();
+
+        if (!$cart || $cart->items->isEmpty()) {
+            return response()->json([
+                'message' => 'Your cart is empty.',
+            ], 422);
+        }
+
+        $lineItems = [];
+
+        foreach ($cart->items as $item) {
+            $availableStock = $item->variant ? $item->variant->stock : $item->product->stock;
+            if ($item->quantity > $availableStock) {
+                return response()->json([
+                    'message' => "Insufficient stock for product: {$item->product->name}",
+                ], 422);
+            }
+
+            $unitPrice = $item->variant ? $item->variant->price : $item->product->base_price;
+
+            $productName = $item->product->name;
+            if ($item->variant) {
+                $productName .= " ({$item->variant->sku})";
+            }
+
+            $lineItems[] = [
+                'price_data' => [
+                    'currency' => 'usd',
+                    'product_data' => [
+                        'name' => $productName,
+                    ],
+                    'unit_amount' => (int) round($unitPrice * 100),
+                ],
+                'quantity' => $item->quantity,
+            ];
+        }
+
+        Stripe::setApiKey(config('services.stripe.secret'));
+
+        $frontendUrl = env('FRONTEND_URL', 'http://localhost:4200');
+
+        $session = Session::create([
+            'payment_method_types' => ['card'],
+            'mode' => 'payment',
+            'customer_email' => $user->email,
+            'line_items' => $lineItems,
+            'metadata' => [
+                'user_id' => $user->id,
+                'cart_id' => $cart->id,
+            ],
+            'success_url' => $frontendUrl . '/checkout/success?session_id={CHECKOUT_SESSION_ID}',
+            'cancel_url' => $frontendUrl . '/checkout/cancel',
+        ]);
+
+        return response()->json([
+            'session_url' => $session->url,
+        ]);
     }
 }
