@@ -124,49 +124,77 @@ class CheckoutController extends Controller
 
     public function stripe(Request $request): JsonResponse
     {
+        $request->validate([
+            'address_id' => ['required', 'integer', 'exists:addresses,id'],
+        ]);
+
         $user = $request->user();
+
+        $address = Address::where('id', $request->address_id)
+            ->where('user_id', $user->id)
+            ->firstOrFail();
 
         $cart = Cart::with(['items.product', 'items.variant'])
             ->where('user_id', $user->id)
             ->first();
 
         if (!$cart || $cart->items->isEmpty()) {
-            return response()->json([
-                'message' => 'Your cart is empty.',
-            ], 422);
+            return response()->json(['message' => 'Your cart is empty.'], 422);
         }
 
-        $lineItems = [];
+        [$order, $lineItems] = DB::transaction(function () use ($user, $cart, $address) {
+            $subtotal = 0;
+            $lineItems = [];
+            $orderItems = [];
 
-        foreach ($cart->items as $item) {
-            $availableStock = $item->variant ? $item->variant->stock : $item->product->stock;
-            if ($item->quantity > $availableStock) {
-                return response()->json([
-                    'message' => "Insufficient stock for product: {$item->product->name}",
-                ], 422);
-            }
+            foreach ($cart->items as $item) {
+                $availableStock = $item->variant ? $item->variant->stock : $item->product->stock;
+                if ($item->quantity > $availableStock) {
+                    abort(422, "Insufficient stock for product: {$item->product->name}");
+                }
 
-            $unitPrice = $item->variant ? $item->variant->price : $item->product->base_price;
+                $unitPrice = $item->variant ? $item->variant->price : $item->product->base_price;
+                $subtotal += $unitPrice * $item->quantity;
 
-            $productName = $item->product->name;
-            if ($item->variant) {
-                $productName .= " ({$item->variant->sku})";
-            }
+                $productName = $item->product->name . ($item->variant ? " ({$item->variant->sku})" : '');
 
-            $lineItems[] = [
-                'price_data' => [
-                    'currency' => 'usd',
-                    'product_data' => [
-                        'name' => $productName,
+                $lineItems[] = [
+                    'price_data' => [
+                        'currency' => 'usd',
+                        'product_data' => ['name' => $productName],
+                        'unit_amount' => (int) round($unitPrice * 100),
                     ],
-                    'unit_amount' => (int) round($unitPrice * 100),
-                ],
-                'quantity' => $item->quantity,
-            ];
-        }
+                    'quantity' => $item->quantity,
+                ];
+
+                $orderItems[] = [
+                    'product_id' => $item->product_id,
+                    'product_variant_id' => $item->product_variant_id,
+                    'quantity' => $item->quantity,
+                    'price' => $unitPrice,
+                ];
+            }
+
+            $shippingCost = 0.00; 
+
+            $order = Order::create([
+                'order_number' => 'ORD-' . strtoupper(Str::random(10)),
+                'user_id' => $user->id,
+                'status' => 'pending',
+                'subtotal' => $subtotal,
+                'shipping_cost' => $shippingCost,
+                'total_amount' => $subtotal + $shippingCost,
+                'shipping_address' => $address->toArray(),
+            ]);
+
+            foreach ($orderItems as $orderItem) {
+                $order->items()->create($orderItem);
+            }
+
+            return [$order, $lineItems];
+        });
 
         Stripe::setApiKey(config('services.stripe.secret'));
-
         $frontendUrl = env('FRONTEND_URL', 'http://localhost:4200');
 
         $session = Session::create([
@@ -175,14 +203,15 @@ class CheckoutController extends Controller
             'customer_email' => $user->email,
             'line_items' => $lineItems,
             'metadata' => [
+                'order_id' => $order->id,
                 'user_id' => $user->id,
-                'cart_id' => $cart->id,
             ],
             'success_url' => $frontendUrl . '/checkout/success?session_id={CHECKOUT_SESSION_ID}',
             'cancel_url' => $frontendUrl . '/checkout/cancel',
         ]);
 
         return response()->json([
+            'order_number' => $order->order_number,
             'session_url' => $session->url,
         ]);
     }

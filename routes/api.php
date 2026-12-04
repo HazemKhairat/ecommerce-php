@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\V1\CheckoutController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\WishlistController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -97,7 +98,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/wishlist', [WishlistController::class, 'store']);
         Route::delete('/wishlist/{product_id}', [WishlistController::class, 'destroy']);
 
-        
+        // Payment
+        Route::post('/webhooks/stripe', [StripeWebhookController::class, 'handle']);
+        Route::post('/checkout/stripe', [CheckoutController::class, 'stripe']);
     });
 
 });
